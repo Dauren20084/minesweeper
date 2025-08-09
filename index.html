@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Сапёр — классический</title>
+  <style>
+    :root{
+      --bg:#c0c0c0; --panel:#e0e0e0; --btn:#d0d0d0; --face-size:40px;
+      --cell-size:28px; --gap:2px; --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    html,body{height:100%;margin:0;font-family:var(--font);background:var(--bg);display:flex;align-items:center;justify-content:center}
+    .container{background: linear-gradient(#f3f3f3,#d9d9d9); padding:16px;border:3px solid #777; box-shadow: 6px 6px 0 rgba(0,0,0,0.15);}
+    .topbar{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+    .controls{display:flex;gap:8px;align-items:center}
+    .counter, .timer{background:#000;color:#ff0000; font-weight:700; font-family: 'Digital-7', monospace; padding:6px 10px; border-radius:4px; min-width:56px; text-align:center}
+    .face{width:var(--face-size); height:var(--face-size); display:flex;align-items:center;justify-content:center;background:var(--btn); border:2px solid #555; border-radius:6px; font-size:22px; cursor:pointer}
+    .face:active{transform:translateY(1px)}
+    .difficulty select{padding:6px;border-radius:6px;border:1px solid #999;background:var(--panel)}
+    .board-wrap{background:linear-gradient(#bfbfbf,#efefef); padding:10px; border:2px solid #666}
+    .board{display:grid; gap:var(--gap); background:#9e9e9e; padding:6px;}
+    .cell{width:var(--cell-size); height:var(--cell-size); background:linear-gradient(#e9e9e9,#bcbcbc); border:1px solid #777; display:flex;align-items:center;justify-content:center; cursor:pointer; user-select:none; font-weight:700}
+    .cell.revealed{background:linear-gradient(#ddd,#eee); border:1px solid #aaa; cursor:default}
+    .cell.mine{background:linear-gradient(#fce8e8,#f9bfbf)}
+    .cell.flag{color:#d00}
+    .cell.qmark{color:#555}
+    .cell.zero{color:transparent}
+    .numbers-1{color:#0000dd}
+    .numbers-2{color:#007a00}
+    .numbers-3{color:#ff0000}
+    .numbers-4{color:#00007b}
+    .numbers-5{color:#7b0000}
+    .numbers-6{color:#007b7b}
+    .numbers-7{color:#000}
+    .numbers-8{color:#888}
+
+    .footer{margin-top:10px;font-size:12px;color:#333;text-align:center}
+
+    /* make it look like classic: inset edges for unrevealed */
+    .cell.unrevealed{box-shadow: inset -2px -2px 0 rgba(255,255,255,0.8), inset 2px 2px 0 rgba(0,0,0,0.15)}
+    .cell.revealed{box-shadow: none}
+
+    /* responsive */
+    @media (max-width:420px){:root{--cell-size:22px; --face-size:36px}}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div class="controls">
+        <div class="counter" id="mineCounter">000</div>
+        <div class="face" id="faceBtn" title="Новая игра">🙂</div>
+        <div class="timer" id="timer">000</div>
+      </div>
+      <div style="width:20px"></div>
+      <div class="difficulty">
+        <label>Сложность: </label>
+        <select id="difficulty">
+          <option value="beginner">Новичок (9×9, 10)</option>
+          <option value="intermediate">Опытный (16×16, 40)</option>
+          <option value="expert">Эксперт (16×30, 99)</option>
+          <option value="custom">Своя</option>
+        </select>
+      </div>
+      <div id="customControls" style="display:none;margin-left:8px">
+        <input id="customRows" type="number" min="5" max="30" value="9" style="width:60px;padding:6px;border-radius:6px"> ×
+        <input id="customCols" type="number" min="5" max="60" value="9" style="width:60px;padding:6px;border-radius:6px"> 
+        <input id="customMines" type="number" min="1" value="10" style="width:80px;padding:6px;border-radius:6px"> mines
+      </div>
+    </div>
+
+    <div class="board-wrap">
+      <div id="board" class="board" tabindex="0"></div>
+    </div>
+
+    <div class="footer">Классический сапёр: левый клик — открыть, правый клик — флаг/вопросник/сброс, средний клик или одновременный левый+правый на цифре — чорд (open adjacent). Первая клетка безопасна. Таймер начинается при первом клике.</div>
+  </div>
+
+  <script>
+    // Classic Minesweeper implementation (single-file, no external resources)
+    (() => {
+      const boardEl = document.getElementById('board');
+      const mineCounterEl = document.getElementById('mineCounter');
+      const timerEl = document.getElementById('timer');
+      const faceBtn = document.getElementById('faceBtn');
+      const difficulty = document.getElementById('difficulty');
+      const customControls = document.getElementById('customControls');
+      const customRows = document.getElementById('customRows');
+      const customCols = document.getElementById('customCols');
+      const customMines = document.getElementById('customMines');
+
+      let rows = 9, cols = 9, minesCount = 10;
+      let firstClick = true, timer = null, time = 0;
+      let board = []; // cell objects
+      let cellsEl = []; // DOM elements
+      let remainingMines = minesCount;
+      let gameOver = false;
+      let mouseDownButtons = new Set();
+
+      function setDifficulty(mode){
+        if(mode==='beginner'){rows=9;cols=9;minesCount=10}
+        else if(mode==='intermediate'){rows=16;cols=16;minesCount=40}
+        else if(mode==='expert'){rows=16;cols=30;minesCount=99}
+        else if(mode==='custom'){rows = clamp(+customRows.value,5,30); cols = clamp(+customCols.value,5,60); minesCount = clamp(+customMines.value,1,rows*cols-1)}
+      }
+
+      function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+
+      difficulty.addEventListener('change', ()=>{
+        if(difficulty.value==='custom') customControls.style.display='inline-block'; else customControls.style.display='none';
+        startNew();
+      });
+      customRows.addEventListener('change', ()=>{ if(difficulty.value==='custom') startNew() });
+      customCols.addEventListener('change', ()=>{ if(difficulty.value==='custom') startNew() });
+      customMines.addEventListener('change', ()=>{ if(difficulty.value==='custom') startNew() });
+
+      faceBtn.addEventListener('click', ()=> startNew());
+
+      function formatNumber(n, digits=3){ return String(n).padStart(digits,'0') }
+
+      function startNew(){
+        setDifficulty(difficulty.value);
+        firstClick = true; time = 0; clearInterval(timer); timer=null; timerEl.textContent = formatNumber(0);
+        remainingMines = minesCount; mineCounterEl.textContent = formatNumber(remainingMines);
+        board = []; cellsEl = []; gameOver=false; faceBtn.textContent='🙂';
+        boardEl.innerHTML='';
+        boardEl.style.gridTemplateColumns = `repeat(${cols}, ${getComputedStyle(document.documentElement).getPropertyValue('--cell-size') || '28px'})`;
+        boardEl.style.gridTemplateColumns = `repeat(${cols}, ${getComputedStyle(document.documentElement).getPropertyValue('--cell-size') || '28px'})`;
+        boardEl.style.width = '';
+        boardEl.className = 'board';
+
+        for(let r=0;r<rows;r++){
+          const row=[];
+          for(let c=0;c<cols;c++){
+            const cell = {r,c, mine:false, revealed:false, flagged:false, qmark:false, adjacent:0};
+            row.push(cell);
+            const el = document.createElement('div');
+            el.className = 'cell unrevealed';
+            el.dataset.r = r; el.dataset.c = c;
+            el.addEventListener('contextmenu', e=> e.preventDefault());
+            // mouse events
+            el.addEventListener('mousedown', onCellMouseDown);
+            el.addEventListener('mouseup', onCellMouseUp);
+            el.addEventListener('click', onCellClick);
+            el.addEventListener('auxclick', onAuxClick); // middle click
+            boardEl.appendChild(el);
+            cellsEl.push(el);
+          }
+          board.push(row);
+        }
+
+        // fix board grid size using cell size from CSS
+        const cs = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--cell-size')) || 28;
+        const gap = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--gap')) || 2;
+        boardEl.style.gridTemplateColumns = `repeat(${cols}, ${cs}px)`;
+        boardEl.style.gridTemplateRows = `repeat(${rows}, ${cs}px)`;
+        boardEl.style.gap = gap+'px';
+
+        // keyboard accessibility: focus board
+        boardEl.focus();
+      }
+
+      function placeMines(safeR, safeC){
+        // Place mines randomly but not on (safeR,safeC) and not on its neighbors to be extra-safe like classic
+        const cells = [];
+        for(let r=0;r<rows;r++) for(let c=0;c<cols;c++) cells.push([r,c]);
+        // remove safe cell and its neighbors
+        const remove = new Set();
+        for(let dr=-1;dr<=1;dr++) for(let dc=-1;dc<=1;dc++){
+          const rr = safeR+dr, cc = safeC+dc; if(rr>=0 && rr<rows && cc>=0 && cc<cols) remove.add(rr+','+cc);
+        }
+        const pool = cells.filter(([r,c]) => !remove.has(r+','+c));
+        shuffle(pool);
+        for(let i=0;i<minesCount;i++){
+          const [r,c] = pool[i]; board[r][c].mine = true;
+        }
+        // compute adjacent counts
+        for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+          let cnt=0; for(let dr=-1;dr<=1;dr++) for(let dc=-1;dc<=1;dc++){ if(dr===0&&dc===0) continue; const rr=r+dr, cc=c+dc; if(rr>=0&&rr<rows&&cc>=0&&cc<cols && board[rr][cc].mine) cnt++; }
+          board[r][c].adjacent = cnt;
+        }
+      }
+
+      function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]] } }
+
+      function onCellClick(e){
+        const el = e.currentTarget; const r=+el.dataset.r, c=+el.dataset.c;
+        if(gameOver) return;
+        if(e.button !== 0) return; // only left
+        // if both buttons were down, handle chord behavior elsewhere
+        if(board[r][c].revealed){ return }
+        // normal left click reveal
+        if(board[r][c].flagged || board[r][c].qmark) return;
+        revealCell(r,c);
+      }
+
+      function onAuxClick(e){ // middle click
+        const el = e.currentTarget; const r=+el.dataset.r, c=+el.dataset.c;
+        e.preventDefault(); if(gameOver) return;
+        if(board[r][c].revealed){ doChord(r,c); }
+      }
+
+      function onCellMouseDown(e){
+        e.preventDefault(); const el = e.currentTarget; const btn = e.button; mouseDownButtons.add(btn);
+        // if pressing both left(0) and right(2) on same cell -> chord preview (classic shows pressed face, we change face)
+        if(mouseDownButtons.has(0) && mouseDownButtons.has(2)) faceBtn.textContent='😮';
+        // on right click: cycle flag/question/none
+        if(btn===2){ // right down -> cycle on mouseup to avoid interfering with mousedown+left chord
+        }
+      }
+
+      function onCellMouseUp(e){
+        const el = e.currentTarget; const r=+el.dataset.r, c=+el.dataset.c; const btn = e.button;
+        mouseDownButtons.delete(btn);
+        if(faceBtn) faceBtn.textContent='🙂';
+        if(gameOver) return;
+        if(btn===2){ // right click action: cycle flag -> question -> none unless revealed
+          if(board[r][c].revealed) return;
+          if(!board[r][c].flagged && !board[r][c].qmark){ board[r][c].flagged = true; remainingMines--; }
+          else if(board[r][c].flagged){ board[r][c].flagged = false; board[r][c].qmark = true; remainingMines++; }
+          else if(board[r][c].qmark){ board[r][c].qmark = false; }
+          updateCellElement(r,c);
+          mineCounterEl.textContent = formatNumber(Math.max(0,remainingMines));
+        }
+        // if left mouse up and both were pressed earlier, handle chord
+        if(btn===0){
+          // if the cell is revealed and at the time of release there were flags around equal to number -> chord
+          if(board[r][c].revealed) doChord(r,c);
+        }
+      }
+
+      function doChord(r,c){
+        // open adjacent cells if number equals flagged neighbors
+        const cell = board[r][c]; if(!cell.revealed) return;
+        const needed = cell.adjacent;
+        let flagged = 0;
+        const neighbors = [];
+        for(let dr=-1;dr<=1;dr++) for(let dc=-1;dc<=1;dc++){ if(dr===0&&dc===0) continue; const rr=r+dr, cc=c+dc; if(rr>=0&&rr<rows&&cc>=0&&cc<cols){ neighbors.push([rr,cc]); if(board[rr][cc].flagged) flagged++; }}
+        if(flagged !== needed) return;
+        // reveal non-flagged neighbors
+        for(const [rr,cc] of neighbors){ if(!board[rr][cc].flagged && !board[rr][cc].revealed){ revealCell(rr,cc); }}
+      }
+
+      function revealCell(r,c){
+        if(gameOver) return;
+        if(firstClick){ placeMines(r,c); firstClick=false; startTimer(); }
+        const cell = board[r][c]; if(cell.revealed || cell.flagged) return;
+        cell.revealed = true;
+        updateCellElement(r,c);
+        if(cell.mine){ // exploded
+          loseGame(r,c); return;
+        }
+        if(cell.adjacent===0){ // flood fill
+          for(let dr=-1;dr<=1;dr++) for(let dc=-1;dc<=1;dc++){ const rr=r+dr, cc=c+dc; if(rr>=0&&rr<rows&&cc>=0&&cc<cols){ if(!board[rr][cc].revealed) revealCell(rr,cc); } }
+        }
+        // check win
+        checkWin();
+      }
+
+      function updateCellElement(r,c){
+        const cell = board[r][c]; const idx = r*cols + c; const el = cellsEl[idx];
+        el.className = 'cell';
+        if(cell.revealed){ el.classList.add('revealed'); el.classList.remove('unrevealed');
+          if(cell.mine){ el.textContent = '💣'; el.classList.add('mine'); }
+          else if(cell.adjacent>0){ el.textContent = cell.adjacent; el.classList.add('numbers-'+cell.adjacent); }
+          else { el.textContent = ''; el.classList.add('zero'); }
+        } else {
+          el.classList.add('unrevealed'); el.textContent = '';
+          if(cell.flagged){ el.textContent='🚩'; el.classList.add('flag'); }
+          else if(cell.qmark){ el.textContent='?'; el.classList.add('qmark'); }
+        }
+      }
+
+      function loseGame(explodedR, explodedC){
+        gameOver = true; clearInterval(timer);
+        faceBtn.textContent='😵';
+        // reveal all mines, show wrong flags with X
+        for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+          const cell = board[r][c];
+          if(cell.mine && !cell.flagged){ cell.revealed = true; }
+          if(!cell.mine && cell.flagged){ // wrong flag
+            const idx = r*cols + c; const el = cellsEl[idx]; el.className='cell revealed'; el.textContent='✖'; el.style.color='#800';
+          }
+        }
+        // show exploded specially
+        const idx = explodedR*cols + explodedC; const el = cellsEl[idx]; if(el){ el.textContent='💥'; el.style.fontSize='18px' }
+      }
+
+      function checkWin(){
+        // win if all non-mine cells are revealed
+        let ok = true; for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){ const cell=board[r][c]; if(!cell.mine && !cell.revealed) ok=false; }
+        if(ok){ gameOver=true; clearInterval(timer); faceBtn.textContent='😎';
+          // auto-flag remaining mines
+          for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){ const cell=board[r][c]; if(cell.mine){ cell.flagged = true; const idx = r*cols + c; updateCellElement(r,c); }}
+        }
+      }
+
+      function startTimer(){ if(timer) return; timer = setInterval(()=>{ time++; if(time>999) time=999; timerEl.textContent = formatNumber(time); },1000)}
+
+      // initial
+      startNew();
+
+      // keyboard shortcuts for accessibility
+      boardEl.addEventListener('keydown', e=>{
+        if(e.key==='r'){ startNew(); }
+      });
+
+      // basic utility to update elements when state changes from code
+      function refreshAll(){ for(let r=0;r<rows;r++) for(let c=0;c<cols;c++) updateCellElement(r,c); }
+
+      // expose for debugging (not necessary but handy)
+      window.__minesweeper = { startNew, board, revealCell, revealAll: ()=>{ for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){ board[r][c].revealed=true } refreshAll() } };
+
+    })();
+  </script>
+</body>
+</html>
